@@ -28,7 +28,7 @@ namespace Microsoft.Xbox.Services.DevTools.XblConfig
         private static Uri xachUri = new Uri(ClientSettings.Singleton.XAchEndpoint);
         private static Uri xfusUri = new Uri(ClientSettings.Singleton.XFusEndpoint);
 
-        private static int maxQueryCount = 50;
+        private const int PageSize = 50;
 
         // Certain document types are used solely for testing. These should be filtered from responses.
         private static string[] testTypes = new string[] { "acctest1", "accpartest1", "test1", "test2", "demodoc" };
@@ -855,28 +855,35 @@ namespace Microsoft.Xbox.Services.DevTools.XblConfig
         {
             using (XboxLiveHttpRequest request = new XboxLiveHttpRequest(true, scid))
             {
-                int page = 0;
-                string lastCorrelationId = string.Empty;
-                AchievementImagesResponse imageResponse = new AchievementImagesResponse();
                 List<AchievementImage> allImages = new List<AchievementImage>();
+                string lastCorrelationId = string.Empty;
+                int currentPage = 0;
+                int imagesRetrievedInLastRequest;
+
                 do
                 {
+                    int startIndex = currentPage * PageSize;
                     XboxLiveHttpResponse response = await request.SendAsync(() =>
                     {
-                        return new HttpRequestMessage(HttpMethod.Get, new Uri(xachUri, $"/scids/{scid}/images/?start={page * maxQueryCount}&count={maxQueryCount}"));
+                        return new HttpRequestMessage(HttpMethod.Get, new Uri(xachUri, $"/scids/{scid}/images/?start={startIndex}&count={PageSize}"));
                     });
+
                     using (HttpResponseMessage httpResponse = response.Response)
                     {
                         httpResponse.EnsureSuccessStatusCode();
                         lastCorrelationId = response.CorrelationId;
-                        imageResponse = await httpResponse.Content.DeserializeJsonAsync<AchievementImagesResponse>();
+                        AchievementImagesResponse imageResponse = await httpResponse.Content.DeserializeJsonAsync<AchievementImagesResponse>();
+                        imagesRetrievedInLastRequest = imageResponse.Images.Count();
                         allImages.AddRange(imageResponse.Images);
                     }
-                    page++;
-                } while (imageResponse.Images.Count() == maxQueryCount);
+
+                    currentPage++;
+                }
+                while (imagesRetrievedInLastRequest == PageSize);
+
                 return new ConfigResponse<IEnumerable<AchievementImage>>()
                 {
-                    CorrelationId = lastCorrelationId, // No correlation ID for the entire collection, just for each individual request.
+                    CorrelationId = lastCorrelationId,
                     Result = allImages
                 };
             }
